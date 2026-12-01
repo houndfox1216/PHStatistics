@@ -131,20 +131,20 @@ public class ReportExportServicePhSubtotalTests {
     }
 
     [Test]
-    public void LastRegionSheet_EnglishTotalExcludesEliteAndYearBlocksSumSixCells() {
+    public void LastRegionSheet_EnglishTotalUsesStoredWeeklyTotalAndYearBlocksSumSixCells() {
         var populations = new List<StudentPopulation> { MakePopulation("向上", 1, 7) };
         var courses = new List<Course> { new Course { Id = 9, Name = "英文國小人數合計", Department = Dept } };
         var data = new ReportExportService.PhSummaryData();
-        // 本週：國小100、國中200、高中合計(含Elite)300、其中Elite 30、個別指導10、合作開班5、國語文50
+        // 本週英語文總人數(33)580、各部別合計加起來是585——總人數要用已存的33，不是自己加各部別；國語文50
         data.PhThis[9] = 100; data.PhThis[16] = 200; data.PhThis[21] = 300; data.PhThis[17] = 30;
-        data.PhThis[27] = 10; data.PhThis[32] = 5; data.PhThis[60] = 50;
+        data.PhThis[27] = 10; data.PhThis[32] = 5; data.PhThis[33] = 580; data.PhThis[60] = 50;
         data.GeptThis = 7; data.PsjThis = 3; data.PsThis = 4; data.AsThis = 2; data.GeptOtherThis = 1;
 
         var sheet = NewSheet();
         InvokeBuildSheetPH(sheet, populations, courses, 115, 4, "title", populations, data);
 
-        // 英文總人數 = 100+200+(300-30)+10+5 = 585；英+國 = 585+50 = 635；115年總計 = 635+7+3+4+2+0+1 = 652
-        int engChi = 585 + 50;
+        // 英+國 = 580+50 = 630；115年總計 = 630+7+3+4+2+0+1 = 647
+        int engChi = 580 + 50;
         int yearRowStart = 4 + populations.Count * 2 + 5 + 1;   // 小計、合計、去年同期/總計/分析 後空一列
         var year115Values = sheet.GetRow(yearRowStart + 3);        // 114年 header+value 兩列後，115年 header、value
         Assert.That(year115Values.GetCell(5).NumericCellValue, Is.EqualTo(engChi));

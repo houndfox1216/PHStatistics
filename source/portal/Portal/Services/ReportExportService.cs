@@ -105,7 +105,7 @@ public class ReportExportService {
             }
             case StudentPopulationType.PS: {
                 var sheet = wb.CreateSheet("Sheet1");
-                BuildSheetPS(sheet, OrderPsPopulations(populations), courses, year, week);
+                BuildSheetPS(sheet, SelectPsPopulations(populations, schoolIds), courses, year, week);
                 break;
             }
             case StudentPopulationType.PSJ: {
@@ -591,16 +591,24 @@ public class ReportExportService {
     // ── PS ───────────────────────────────────────────────────────────────────
     // Row 0: 標題；Row 1: 課程名稱（每班系末加「合計」）；Row 2+: 資料；最後一列「總計」
 
-    // 客戶百世人數表(PS南區人數統計表)的分校順序：中正、東安、莊敬、鳳甲；其餘分校維持原排序接在後面。
+    // 客戶百世人數表(PS南區人數統計表)的分校順序：中正、東安、莊敬（鳳甲已廢校）；其餘分校維持原排序接在後面。
     // （School.Ordinal 是依百瀚人數表調整的，百世順序不同，所以只在百世匯出重排。）
-    private static readonly string[] _psSchoolOrder = { "中正", "東安", "莊敬", "鳳甲" };
+    private static readonly string[] _psSchoolOrder = { "中正", "東安", "莊敬" };
 
-    private static List<StudentPopulation> OrderPsPopulations(List<StudentPopulation> populations) {
+    // 清單外的分校(例如岡山)各類型一起送出時，會留下沒有百世學生、只帶百倍速數字的百世人數表，
+    // 客戶的百世表沒有這些分校，匯出時不列出、也不計入總計。指定單一分校匯出時照原樣輸出。
+    private static List<StudentPopulation> SelectPsPopulations(List<StudentPopulation> populations, IList<int> schoolIds) {
         int Rank(StudentPopulation p) {
             int i = Array.IndexOf(_psSchoolOrder, p.School?.Name);
             return i < 0 ? int.MaxValue : i;
         }
-        return populations.Select((p, idx) => (p, idx)).OrderBy(x => Rank(x.p)).ThenBy(x => x.idx).Select(x => x.p).ToList();
+        bool HasPsStudents(StudentPopulation p) =>
+            p.Items.Any(i => i.Class?.Course?.IsSum == false && i.Number > 0);
+
+        bool singleSchool = schoolIds?.Count == 1;
+        return populations
+            .Where(p => singleSchool || Rank(p) != int.MaxValue || HasPsStudents(p))
+            .Select((p, idx) => (p, idx)).OrderBy(x => Rank(x.p)).ThenBy(x => x.idx).Select(x => x.p).ToList();
     }
 
     private static void BuildSheetPS(ISheet sheet,
@@ -650,11 +658,23 @@ public class ReportExportService {
             }
         }
 
+        // 平均類欄位(PS數學班平均人數)是各校自己的平均值，跨分校相加沒有意義，總計列留白
+        var averageCols = new HashSet<int>();
+        col = 1;
+        foreach (var (_, list) in deptGroups) {
+            foreach (var c in list) {
+                if (c.StatisticsType is StatisticsType.Average or StatisticsType.DivideBySourceCourses)
+                    averageCols.Add(col);
+                col++;
+            }
+            col++; // 合成的「合計」欄
+        }
+
         // 總計列：各欄跨分校加總（比照客戶百世人數表最下方的「總計」）
         var totalRow = sheet.CreateRow(rowIdx);
         totalRow.CreateCell(0).SetCellValue("總計");
         for (int c = 1; c < colTotals.Length; c++)
-            if (colTotals[c] != 0) totalRow.CreateCell(c).SetCellValue(colTotals[c]);
+            if (colTotals[c] != 0 && !averageCols.Contains(c)) totalRow.CreateCell(c).SetCellValue(colTotals[c]);
     }
 
     // ── PSJ ──────────────────────────────────────────────────────────────────
@@ -1235,7 +1255,7 @@ public class ReportExportService {
     // 儲存格只放人數（純數字），不放班名。
 
     public byte[] ExportPSDetail(int year, int week, IList<int> schoolIds = null) {
-        var populations = OrderPsPopulations(LoadPopulations(StudentPopulationType.PS, year, week, schoolIds));
+        var populations = SelectPsPopulations(LoadPopulations(StudentPopulationType.PS, year, week, schoolIds), schoolIds);
         if (populations.Count == 0) return Array.Empty<byte>();
 
         var courses = LoadCourses(StudentPopulationType.PS);
