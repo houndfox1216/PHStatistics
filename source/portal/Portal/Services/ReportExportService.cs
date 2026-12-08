@@ -104,22 +104,13 @@ public class ReportExportService {
                 break;
             }
             case StudentPopulationType.PS: {
-                var sheet = wb.CreateSheet("Sheet1");
+                var sheet = wb.CreateSheet("PS");
                 BuildSheetPS(sheet, SelectPsPopulations(populations, schoolIds), courses, year, week);
                 break;
             }
             case StudentPopulationType.PSJ: {
-                // CKC自立自學班已廢除、不會再有數值輸入，匯出表不再列出該班系(Department 39)的欄位
-                var psjCourses = LoadCourses(StudentPopulationType.PSJ)
-                    .Where(c => c.Department?.Name != "CKC自立自學班").ToList();
-                var totalSheet = wb.CreateSheet("總表");
-                BuildSheetPSJ(totalSheet, populations, psjCourses, year, week);
-                foreach (var (regionName, regionPopulations) in GroupByRegion(populations)) {
-                    var sheet = wb.CreateSheet(regionName);
-                    BuildSheetPSJ(sheet, regionPopulations, psjCourses, year, week);
-                }
-                var summarySheet = wb.CreateSheet("總計");
-                BuildSheetPSJTotal(summarySheet, populations, psjCourses, year, week);
+                // 總表需要本學年第1週到本週的資料
+                PsjReportSheets.Build(wb, LoadPsjHistory(year, week, schoolIds), year, week);
                 break;
             }
             case StudentPopulationType.AfterSchool:
@@ -589,7 +580,7 @@ public class ReportExportService {
     }
 
     // ── PS ───────────────────────────────────────────────────────────────────
-    // Row 0: 標題；Row 1: 課程名稱（每班系末加「合計」）；Row 2+: 資料；最後一列「總計」
+    // Row 0: 標題；Row 1: 欄名；Row 2+: 各校資料；最後一列「總計」
 
     // 分校管理有填「百世順序」的分校一定列出並依該順序排在前面。沒填的分校(例如岡山)各類型一起送出時，
     // 會留下沒有百世學生、只帶百倍速數字的百世人數表，匯出時不列出、也不計入總計。指定單一分校匯出時照原樣輸出。
@@ -605,233 +596,133 @@ public class ReportExportService {
             .ToList();
     }
 
+    // 客戶百世人數表右側的統計欄：固定順序與欄名（課程 Id → 原檔欄名）
+    private static readonly (int CourseId, string Label)[] _psSummaryColumns = {
+        (120, "數學國小人數"), (127, "數學國中人數"), (131, "數學高中人數"), (132, "數學總人數"),
+        (133, "開班數"), (134, "平均"), (135, "PSJ人數"), (137, "PSJ去年同期"), (136, "數學班ps去年同期"),
+        (138, "數學班上週人數"), (139, "PSJ上週人數"), (140, "ps新生"), (141, "ps流失"), (142, "本週變更"),
+        (575, "累積新生詢問"), (144, "總計")
+    };
+
+    // 版面比照客戶「PS南區人數統計表」。班別欄只列有開班的年級，同年級多班依序編號(四特1、四特2)，
+    // 系統沒有記錄班級屬於原檔哪一個子欄(P特/S特…)，所以各校人數一律由左往右填。
     private static void BuildSheetPS(ISheet sheet,
         List<StudentPopulation> populations, List<Course> courses,
         int year, int week) {
 
-        sheet.CreateRow(0).CreateCell(0).SetCellValue($"{year}年第{week}週百世人數表");
+        List<int> ClassNumbers(StudentPopulation pop, Course course) => pop.Items
+            .Where(i => i.Class?.CourseId == course.Id && i.Number > 0)
+            .OrderBy(i => i.Class.Ordinal).ThenBy(i => i.Class.Id)
+            .Select(i => i.Number).ToList();
+        int Stored(StudentPopulation pop, int courseId) =>
+            pop.Items.Where(i => i.Class?.CourseId == courseId).Sum(i => i.Number);
 
-        // 不排除 IsSum：這些是官方表格要看的統計/分析欄位（PS數學總人數、上週人數、新生/流失…），
-        // 本來就該一併列出，只是不計入下面自己合成的「合計」欄，避免跟課程自身數字重複相加。
-        var deptGroups = courses
-            .GroupBy(c => c.Department.Id)
-            .Select(g => (dept: g.First().Department, list: g.ToList()))
+        var gradeColumns = courses.Where(c => !c.IsSum)
+            .Select(c => (Course: c, Slots: populations.Count == 0 ? 0 : populations.Max(p => ClassNumbers(p, c).Count)))
+            .Where(x => x.Slots > 0)
             .ToList();
+        int summaryStart = 1 + gradeColumns.Sum(x => x.Slots);
+        int ColumnOf(int courseId) => summaryStart + Array.FindIndex(_psSummaryColumns, x => x.CourseId == courseId);
+        int lastCol = summaryStart + _psSummaryColumns.Length - 1;
 
-        var hdr = sheet.CreateRow(1);
-        hdr.CreateCell(0).SetCellValue("");
+        var center = sheet.Workbook.CreateCellStyle();
+        center.Alignment = HorizontalAlignment.Center;
+        center.VerticalAlignment = VerticalAlignment.Center;
+        var decimals = sheet.Workbook.CreateCellStyle();
+        decimals.CloneStyleFrom(center);
+        decimals.DataFormat = sheet.Workbook.CreateDataFormat().GetFormat("0.00");
+        var wrap = sheet.Workbook.CreateCellStyle();
+        wrap.CloneStyleFrom(center);
+        wrap.WrapText = true;
+
+        void Merge(int row, int first, int last) {
+            if (last > first) sheet.AddMergedRegion(new CellRangeAddress(row, row, first, last));
+        }
+
+        var regions = string.Join("、", populations.Select(p => p.School?.Region?.Name).Where(n => n != null).Distinct());
+        var date = PsjReportSheets.WeekSaturday(populations) is { } filled
+            ? $"{filled.Year - 1911}年{filled.Month}月{filled.Day}日" : "";
+        var title = sheet.CreateRow(0).CreateCell(0);
+        title.SetCellValue($"百世資優數學+PSJ {regions}分校人數一覽表 填表日期: {date} (第{week}週)");
+        title.CellStyle = center;
+        Merge(0, 0, lastCol);
+
+        var header = sheet.CreateRow(1);
+        void Header(int column, string text) {
+            var cell = header.CreateCell(column);
+            cell.SetCellValue(text);
+            cell.CellStyle = wrap;
+        }
+        Header(0, "分校");
         int col = 1;
-        foreach (var (dept, list) in deptGroups) {
-            foreach (var c in list) {
-                hdr.CreateCell(col).SetCellValue(c.Name);
-                sheet.SetColumnWidth(col, 4 * 256);
-                col++;
-            }
-            hdr.CreateCell(col).SetCellValue("合計");
-            sheet.SetColumnWidth(col, 4 * 256);
-            col++;
+        foreach (var (course, slots) in gradeColumns)
+            for (int i = 0; i < slots; i++)
+                Header(col++, slots == 1 ? course.Name : $"{course.Name}{i + 1}");
+        foreach (var (courseId, label) in _psSummaryColumns)
+            Header(ColumnOf(courseId), label);
+
+        void Put(IRow row, int column, double value, ICellStyle style = null) {
+            var cell = row.CreateCell(column);
+            cell.SetCellValue(value);
+            cell.CellStyle = style ?? center;
         }
 
         int rowIdx = 2;
-        var colTotals = new int[col];
         foreach (var pop in populations) {
             var row = sheet.CreateRow(rowIdx++);
             row.CreateCell(0).SetCellValue(pop.School?.Name ?? "");
             col = 1;
-            foreach (var (dept, list) in deptGroups) {
-                int total = 0;
-                foreach (var c in list) {
-                    int sum = pop.Items.Where(i => i.Class?.CourseId == c.Id).Sum(i => i.Number);
-                    if (sum != 0) { row.CreateCell(col).SetCellValue(sum); if (!c.IsSum) total += sum; }
-                    colTotals[col] += sum;
-                    col++;
+            foreach (var (course, slots) in gradeColumns) {
+                var numbers = ClassNumbers(pop, course);
+                for (int i = 0; i < numbers.Count; i++) Put(row, col + i, numbers[i]);
+                col += slots;
+            }
+            foreach (var (courseId, _) in _psSummaryColumns) {
+                if (courseId == 134) {
+                    // 存檔值是整數，原檔顯示兩位小數，所以用總人數/開班數呈現
+                    int classes = Stored(pop, 133);
+                    if (classes > 0) Put(row, ColumnOf(134), (double)Stored(pop, 132) / classes, decimals);
                 }
-                if (total != 0) row.CreateCell(col).SetCellValue(total);
-                colTotals[col] += total;
-                col++;
+                else if (pop.Items.Any(i => i.Class?.CourseId == courseId)) {
+                    Put(row, ColumnOf(courseId), Stored(pop, courseId));
+                }
             }
         }
 
-        // 平均類欄位(PS數學班平均人數)是各校自己的平均值，跨分校相加沒有意義，總計列留白
-        var averageCols = new HashSet<int>();
+        // 總計列：班別欄依班系合併成一格；右側比照原檔的 PS總計 / PSJ總計 / PS+PSJ總計
+        var total = sheet.CreateRow(rowIdx);
+        total.CreateCell(0).SetCellValue("總計");
         col = 1;
-        foreach (var (_, list) in deptGroups) {
-            foreach (var c in list) {
-                if (c.StatisticsType is StatisticsType.Average or StatisticsType.DivideBySourceCourses)
-                    averageCols.Add(col);
-                col++;
-            }
-            col++; // 合成的「合計」欄
+        foreach (var group in gradeColumns.GroupBy(x => x.Course.Department.Id)) {
+            int width = group.Sum(x => x.Slots);
+            Put(total, col, populations.Sum(p => group.Sum(x => ClassNumbers(p, x.Course).Sum())));
+            Merge(rowIdx, col, col + width - 1);
+            col += width;
         }
 
-        // 總計列：各欄跨分校加總（比照客戶百世人數表最下方的「總計」）
-        var totalRow = sheet.CreateRow(rowIdx);
-        totalRow.CreateCell(0).SetCellValue("總計");
-        for (int c = 1; c < colTotals.Length; c++)
-            if (colTotals[c] != 0 && !averageCols.Contains(c)) totalRow.CreateCell(c).SetCellValue(colTotals[c]);
-    }
-
-    // ── PSJ ──────────────────────────────────────────────────────────────────
-    // Row 0: 標題；Row 1: 班系名稱（含合計欄合併）；Row 2: 課程名稱（依 GroupByClassType 展開 EM1/小組班兩欄或單欄）
-    // Row 3+: 每分校一列
-
-    private static void BuildSheetPSJ(ISheet sheet,
-        List<StudentPopulation> populations, List<Course> courses, int year, int week) {
-
-        sheet.CreateRow(0).CreateCell(0).SetCellValue($"{year}年第{week}週百倍速人數表");
-
-        var r1 = sheet.CreateRow(1);
-        var r2 = sheet.CreateRow(2);
-        r1.CreateCell(0).SetCellValue("分校");
-        try { sheet.AddMergedRegion(new CellRangeAddress(1, 2, 0, 0)); } catch { }
-
-        var deptGroups = courses
-            .Where(c => !c.IsSum)
-            .GroupBy(c => c.Department.Id)
-            .Select(g => (dept: g.First().Department, list: g.ToList()))
-            .ToList();
-
-        // 每個非合計課程展開成 1 欄（GroupByClassType=false）或 2 欄 EM1/小組班（GroupByClassType=true）
-        // 欄位規格：(course, classType) —— classType 為 null 表示不分班別
-        var columns = new List<(Course course, ClassType? classType)>();
-        int col = 1;
-        foreach (var (dept, list) in deptGroups) {
-            int deptStart = col;
-            foreach (var c in list) {
-                if (c.GroupByClassType) {
-                    r2.CreateCell(col).SetCellValue($"{c.Name}(EM1)");
-                    columns.Add((c, ClassType.Personal));
-                    col++;
-                    r2.CreateCell(col).SetCellValue($"{c.Name}(小組班)");
-                    columns.Add((c, ClassType.SubGroup));
-                    col++;
-                } else {
-                    r2.CreateCell(col).SetCellValue(c.Name);
-                    columns.Add((c, null));
-                    col++;
-                }
-                sheet.SetColumnWidth(col - 1, 4 * 256);
-            }
-            r2.CreateCell(col).SetCellValue("合計");
-            sheet.SetColumnWidth(col, 4 * 256);
-            columns.Add((null, null)); // 合計欄佔位，資料列時特別處理
-            col++;
-            r1.CreateCell(deptStart).SetCellValue(dept.Name);
-            if (col - 1 > deptStart)
-                try { sheet.AddMergedRegion(new CellRangeAddress(1, 1, deptStart, col - 1)); } catch { }
+        void Label(int first, int last, string text) {
+            var cell = total.CreateCell(first);
+            cell.SetCellValue(text);
+            cell.CellStyle = center;
+            Merge(rowIdx, first, last);
         }
-
-        // 資料列：每分校一列
-        int rowIdx = 3;
-        foreach (var pop in populations) {
-            var row = sheet.CreateRow(rowIdx++);
-            row.CreateCell(0).SetCellValue(pop.School?.Name ?? "");
-
-            int ci = 1;
-            foreach (var (dept, list) in deptGroups) {
-                int deptTotal = 0;
-                foreach (var c in list) {
-                    if (c.GroupByClassType) {
-                        int em1 = pop.Items.Where(i => i.Class?.CourseId == c.Id && i.Class?.Type == ClassType.Personal).Sum(i => i.Number);
-                        int sub = pop.Items.Where(i => i.Class?.CourseId == c.Id && i.Class?.Type == ClassType.SubGroup).Sum(i => i.Number);
-                        if (em1 > 0) row.CreateCell(ci).SetCellValue(em1);
-                        ci++;
-                        if (sub > 0) row.CreateCell(ci).SetCellValue(sub);
-                        ci++;
-                        deptTotal += em1 + sub;
-                    } else {
-                        int sum = pop.Items.Where(i => i.Class?.CourseId == c.Id).Sum(i => i.Number);
-                        if (sum != 0) row.CreateCell(ci).SetCellValue(sum);
-                        ci++;
-                        deptTotal += sum;
-                    }
-                }
-                if (deptTotal != 0) row.CreateCell(ci).SetCellValue(deptTotal);
-                ci++;
-            }
+        void Sum(int first, int last, int value) {
+            Put(total, first, value);
+            Merge(rowIdx, first, last);
         }
-    }
+        int ps = populations.Sum(p => Stored(p, 132));
+        int psj = populations.Sum(p => Stored(p, 135));
+        Label(ColumnOf(120), ColumnOf(131), "PS總計");
+        Sum(ColumnOf(132), ColumnOf(133), ps);
+        Label(ColumnOf(134), ColumnOf(135), "PSJ總計");
+        Sum(ColumnOf(137), ColumnOf(136), psj);
+        Label(ColumnOf(138), ColumnOf(142), "PS+PSJ總計");
+        Sum(ColumnOf(575), ColumnOf(144), ps + psj);
 
-    // ── PSJ 總計（依區加總，非逐校）────────────────────────────────────────────
-    // 115年第4週參考檔案「百倍速」活頁簿多一個獨立「總計」分頁（南區/北區合計）。這裡用我們系統自己的
-    // 彙整方式（依 GroupByRegion 分區加總全部分校）產生，不逐儲存格複製參考檔案裡那種跨分頁公式結構。
-    private static void BuildSheetPSJTotal(ISheet sheet,
-        List<StudentPopulation> populations, List<Course> courses, int year, int week) {
-
-        sheet.CreateRow(0).CreateCell(0).SetCellValue($"{year}年第{week}週百倍速人數表（總計）");
-
-        var r1 = sheet.CreateRow(1);
-        var r2 = sheet.CreateRow(2);
-        r1.CreateCell(0).SetCellValue("分區");
-        try { sheet.AddMergedRegion(new CellRangeAddress(1, 2, 0, 0)); } catch { }
-
-        var deptGroups = courses
-            .Where(c => !c.IsSum)
-            .GroupBy(c => c.Department.Id)
-            .Select(g => (dept: g.First().Department, list: g.ToList()))
-            .ToList();
-
-        int col = 1;
-        foreach (var (dept, list) in deptGroups) {
-            int deptStart = col;
-            foreach (var c in list) {
-                if (c.GroupByClassType) {
-                    r2.CreateCell(col).SetCellValue($"{c.Name}(EM1)");
-                    col++;
-                    r2.CreateCell(col).SetCellValue($"{c.Name}(小組班)");
-                    col++;
-                } else {
-                    r2.CreateCell(col).SetCellValue(c.Name);
-                    col++;
-                }
-            }
-            r2.CreateCell(col).SetCellValue("合計");
-            col++;
-            r1.CreateCell(deptStart).SetCellValue(dept.Name);
-            if (col - 1 > deptStart)
-                try { sheet.AddMergedRegion(new CellRangeAddress(1, 1, deptStart, col - 1)); } catch { }
-        }
-
-        int totalCols = col;
-        var grandTotals = new int[totalCols];
-
-        int rowIdx = 3;
-        foreach (var (regionName, regionPopulations) in GroupByRegion(populations)) {
-            var row = sheet.CreateRow(rowIdx++);
-            row.CreateCell(0).SetCellValue($"{regionName}合計");
-
-            int ci = 1;
-            foreach (var (dept, list) in deptGroups) {
-                int deptTotal = 0;
-                foreach (var c in list) {
-                    if (c.GroupByClassType) {
-                        int em1 = regionPopulations.Sum(p => p.Items.Where(i => i.Class?.CourseId == c.Id && i.Class?.Type == ClassType.Personal).Sum(i => i.Number));
-                        int sub = regionPopulations.Sum(p => p.Items.Where(i => i.Class?.CourseId == c.Id && i.Class?.Type == ClassType.SubGroup).Sum(i => i.Number));
-                        if (em1 > 0) row.CreateCell(ci).SetCellValue(em1);
-                        grandTotals[ci] += em1;
-                        ci++;
-                        if (sub > 0) row.CreateCell(ci).SetCellValue(sub);
-                        grandTotals[ci] += sub;
-                        ci++;
-                        deptTotal += em1 + sub;
-                    } else {
-                        int sum = regionPopulations.Sum(p => p.Items.Where(i => i.Class?.CourseId == c.Id).Sum(i => i.Number));
-                        if (sum != 0) row.CreateCell(ci).SetCellValue(sum);
-                        grandTotals[ci] += sum;
-                        ci++;
-                        deptTotal += sum;
-                    }
-                }
-                if (deptTotal != 0) row.CreateCell(ci).SetCellValue(deptTotal);
-                grandTotals[ci] += deptTotal;
-                ci++;
-            }
-        }
-
-        var grandRow = sheet.CreateRow(rowIdx);
-        grandRow.CreateCell(0).SetCellValue("全國合計");
-        for (int c = 1; c < totalCols; c++)
-            if (grandTotals[c] != 0) grandRow.CreateCell(c).SetCellValue(grandTotals[c]);
+        sheet.SetColumnWidth(0, 10 * 256);
+        for (int c = 1; c <= lastCol; c++) sheet.SetColumnWidth(c, 7 * 256);
+        header.HeightInPoints = 48;
+        sheet.CreateFreezePane(1, 2);
     }
 
     // ── AS ───────────────────────────────────────────────────────────────────
@@ -998,6 +889,18 @@ public class ReportExportService {
             query = query.Where(sp => schoolIds.Contains(sp.SchoolId ?? 0));
 
         return OrderForReport(query.ToList(), type);
+    }
+
+    private List<StudentPopulation> LoadPsjHistory(int year, int week, IList<int> schoolIds) {
+        var query = _context.StudentPopulation
+            .Include(sp => sp.School).ThenInclude(s => s.Region)
+            .Include(sp => sp.Items).ThenInclude(i => i.Class)
+            .Where(sp => sp.Year == year && sp.Week <= week && sp.Type == StudentPopulationType.PSJ);
+
+        if (schoolIds?.Count > 0)
+            query = query.Where(sp => schoolIds.Contains(sp.SchoolId ?? 0));
+
+        return OrderForReport(query.AsSplitQuery().ToList(), StudentPopulationType.PSJ);
     }
 
     // 分校順序：先依分區(未分區排最後)，區內依分校管理設定的「該報表順序」，留空沿用百瀚順序(Ordinal)。
@@ -1255,6 +1158,42 @@ public class ReportExportService {
         sheet.SetColumnWidth(1, 9 * 256);
         for (int c = fixedCols; c < totalCols; c++)
             sheet.SetColumnWidth(c, 7 * 256);
+    }
+
+    // ── 班級明細（無班別列）──────────────────────────────────────────────────
+
+    // 拿掉第4列(index 3)的班別表頭(1班、2班…)，下方各列與合併儲存格往上移一列；
+    // 百世明細的班系「合計」標籤原本也在這一列，移到課程列。
+    public static byte[] RemoveClassHeaderRow(byte[] xlsx) {
+        const int classRow = 3;
+        var wb = new XSSFWorkbook(new MemoryStream(xlsx));
+        for (int s = 0; s < wb.NumberOfSheets; s++) {
+            var sheet = wb.GetSheetAt(s);
+            var header = sheet.GetRow(classRow);
+            if (header != null) {
+                var courseRow = sheet.GetRow(classRow - 1) ?? sheet.CreateRow(classRow - 1);
+                foreach (var cell in header.Cells.Where(c => c.ToString() == "合計"))
+                    (courseRow.GetCell(cell.ColumnIndex) ?? courseRow.CreateCell(cell.ColumnIndex)).SetCellValue("合計");
+            }
+
+            var merged = sheet.MergedRegions.ToList();
+            for (int i = sheet.NumMergedRegions - 1; i >= 0; i--) sheet.RemoveMergedRegion(i);
+
+            if (header != null) sheet.RemoveRow(header);
+            if (sheet.LastRowNum > classRow) sheet.ShiftRows(classRow + 1, sheet.LastRowNum, -1);
+
+            foreach (var m in merged) {
+                if (m.FirstRow == classRow && m.LastRow == classRow) continue;
+                int first = m.FirstRow > classRow ? m.FirstRow - 1 : m.FirstRow;
+                int last = m.LastRow >= classRow ? m.LastRow - 1 : m.LastRow;
+                if (first == last && m.FirstColumn == m.LastColumn) continue;
+                sheet.AddMergedRegion(new CellRangeAddress(first, last, m.FirstColumn, m.LastColumn));
+            }
+        }
+
+        using var ms = new MemoryStream();
+        wb.Write(ms);
+        return ms.ToArray();
     }
 
     // ── PS 班級明細 ───────────────────────────────────────────────────────────

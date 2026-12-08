@@ -2806,7 +2806,7 @@ namespace PHStatistics.Portal.Controllers {
         /// <param name="reportType">PH / PS，目前僅這兩種類型有明細匯出</param>
         [HttpGet]
         [Authorize(typeof(PortalUser))]
-        public IActionResult ExportReportDetail(int year, int week, string reportType = "PH", bool allSchools = false, int? schoolId = null) {
+        public IActionResult ExportReportDetail(int year, int week, string reportType = "PH", bool allSchools = false, int? schoolId = null, bool hideClassRow = false) {
             IList<int> schoolIds = null;
             if (schoolId.HasValue) {
                 var accessible = Model.GetAccessibleSchools(User).Select(s => s.Id).ToList();
@@ -2836,6 +2836,8 @@ namespace PHStatistics.Portal.Controllers {
             }
             if (bytes.Length == 0)
                 return NotFound("查無符合條件的資料");
+            if (hideClassRow)
+                bytes = ReportExportService.RemoveClassHeaderRow(bytes);
 
             string fileName;
             if (schoolIds?.Count == 1) {

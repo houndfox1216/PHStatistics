@@ -86,10 +86,20 @@
                         匯出班級明細（本校）
                     </a>
                 </li>
+                <li>
+                    <a class="dropdown-item" href="#" id="exportDetailNoRowBtn" title="班級明細，不顯示「1班、2班」那一列">
+                        匯出班級明細（本校，不顯示班別列）
+                    </a>
+                </li>
                 @if (ViewBag.CanExportAll == true) {
                     <li>
                         <a class="dropdown-item" href="#" id="exportAllDetailBtn" title="僅支援百瀚(PH)/英檢(GEPT)/百世(PS)班級明細">
                             匯出班級明細（全區）
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item" href="#" id="exportAllDetailNoRowBtn" title="班級明細，不顯示「1班、2班」那一列">
+                            匯出班級明細（全區，不顯示班別列）
                         </a>
                     </li>
                 }
@@ -168,31 +178,22 @@
                 return true;
             }
 
-            // 匯出本校班級明細
-            $('#exportDetailBtn').on('click', function () {
+            // 匯出班級明細：本校/全區，各有「顯示/不顯示班別列」兩版
+            function exportDetail(allSchools, hideClassRow) {
                 if (!confirmDetailType()) { return; }
                 var year = $('#queryYear').val();
                 var week = $('#queryWeek').val();
                 var type = $('#reportType').val();
                 if (!year || !week) { alert('請先選擇年度與週次'); return; }
                 var url = '@Url.Action("ExportReportDetail", "StudentPopulation", new { area = "" })'
-                    + '?year=' + year + '&week=' + week + '&reportType=' + type + '&allSchools=false';
+                    + '?year=' + year + '&week=' + week + '&reportType=' + type
+                    + '&allSchools=' + allSchools + '&hideClassRow=' + hideClassRow;
                 window.location.href = url;
-            });
-
-            // 匯出全區班級明細
-            if ($('#exportAllDetailBtn').length) {
-                $('#exportAllDetailBtn').on('click', function () {
-                    if (!confirmDetailType()) { return; }
-                    var year = $('#queryYear').val();
-                    var week = $('#queryWeek').val();
-                    var type = $('#reportType').val();
-                    if (!year || !week) { alert('請先選擇年度與週次'); return; }
-                    var url = '@Url.Action("ExportReportDetail", "StudentPopulation", new { area = "" })'
-                        + '?year=' + year + '&week=' + week + '&reportType=' + type + '&allSchools=true';
-                    window.location.href = url;
-                });
             }
+            $('#exportDetailBtn').on('click', function () { exportDetail(false, false); });
+            $('#exportDetailNoRowBtn').on('click', function () { exportDetail(false, true); });
+            $('#exportAllDetailBtn').on('click', function () { exportDetail(true, false); });
+            $('#exportAllDetailNoRowBtn').on('click', function () { exportDetail(true, true); });
 
     // $(function () {
     //      $('#queryPHBtn').on('click', function () {
