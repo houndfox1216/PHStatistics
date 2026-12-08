@@ -197,6 +197,7 @@ namespace PHStatistics.Portal.Controllers {
             return View();
         }
 
+        [Authorize(typeof(PortalUser))]
         public IActionResult Query() {
             Logger.LogInformation("進入首頁(MainMenu)");
             try {
