@@ -591,24 +591,18 @@ public class ReportExportService {
     // ── PS ───────────────────────────────────────────────────────────────────
     // Row 0: 標題；Row 1: 課程名稱（每班系末加「合計」）；Row 2+: 資料；最後一列「總計」
 
-    // 客戶百世人數表(PS南區人數統計表)的分校順序：中正、東安、莊敬（鳳甲已廢校）；其餘分校維持原排序接在後面。
-    // （School.Ordinal 是依百瀚人數表調整的，百世順序不同，所以只在百世匯出重排。）
-    private static readonly string[] _psSchoolOrder = { "中正", "東安", "莊敬" };
-
-    // 清單外的分校(例如岡山)各類型一起送出時，會留下沒有百世學生、只帶百倍速數字的百世人數表，
-    // 客戶的百世表沒有這些分校，匯出時不列出、也不計入總計。指定單一分校匯出時照原樣輸出。
+    // 分校管理有填「百世順序」的分校一定列出並依該順序排在前面。沒填的分校(例如岡山)各類型一起送出時，
+    // 會留下沒有百世學生、只帶百倍速數字的百世人數表，匯出時不列出、也不計入總計。指定單一分校匯出時照原樣輸出。
     private static List<StudentPopulation> SelectPsPopulations(List<StudentPopulation> populations, IList<int> schoolIds) {
-        int Rank(StudentPopulation p) {
-            int i = Array.IndexOf(_psSchoolOrder, p.School?.Name);
-            return i < 0 ? int.MaxValue : i;
-        }
+        int Rank(StudentPopulation p) => p.School?.OrdinalPS ?? int.MaxValue;
         bool HasPsStudents(StudentPopulation p) =>
             p.Items.Any(i => i.Class?.Course?.IsSum == false && i.Number > 0);
 
         bool singleSchool = schoolIds?.Count == 1;
         return populations
-            .Where(p => singleSchool || Rank(p) != int.MaxValue || HasPsStudents(p))
-            .Select((p, idx) => (p, idx)).OrderBy(x => Rank(x.p)).ThenBy(x => x.idx).Select(x => x.p).ToList();
+            .Where(p => singleSchool || p.School?.OrdinalPS != null || HasPsStudents(p))
+            .OrderBy(Rank)   // OrderBy 為穩定排序，沒填順序的維持原排列
+            .ToList();
     }
 
     private static void BuildSheetPS(ISheet sheet,
@@ -1003,9 +997,23 @@ public class ReportExportService {
         if (schoolIds?.Count > 0)
             query = query.Where(sp => schoolIds.Contains(sp.SchoolId ?? 0));
 
-        return query
-            .OrderBy(sp => sp.School.Region.Ordinal)
-            .ThenBy(sp => sp.School.Ordinal)
+        return OrderForReport(query.ToList(), type);
+    }
+
+    // 分校順序：先依分區(未分區排最後)，區內依分校管理設定的「該報表順序」，留空沿用百瀚順序(Ordinal)。
+    private static List<StudentPopulation> OrderForReport(List<StudentPopulation> populations, StudentPopulationType type) {
+        int? ReportOrdinal(School school) => type switch {
+            StudentPopulationType.GEPT => school?.OrdinalGEPT,
+            StudentPopulationType.PSJ => school?.OrdinalPSJ,
+            StudentPopulationType.PS => school?.OrdinalPS,
+            StudentPopulationType.AfterSchool => school?.OrdinalAfterSchool,
+            _ => null
+        };
+
+        return populations
+            .OrderBy(p => p.School?.Region?.Ordinal ?? int.MaxValue)
+            .ThenBy(p => ReportOrdinal(p.School) ?? p.School?.Ordinal ?? int.MaxValue)
+            .ThenBy(p => p.School?.Ordinal ?? int.MaxValue)
             .ToList();
     }
 

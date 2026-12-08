@@ -93,6 +93,30 @@ namespace PHStatistics.Content {
         public int Ordinal { get; set; }
 
         /// <summary>
+        /// 英檢順序（留空時沿用排列順序）
+        /// </summary>
+        [Display(Name = "英檢順序"), DataMember]
+        public int? OrdinalGEPT { get; set; }
+
+        /// <summary>
+        /// 百倍速順序（留空時沿用排列順序）
+        /// </summary>
+        [Display(Name = "百倍速順序"), DataMember]
+        public int? OrdinalPSJ { get; set; }
+
+        /// <summary>
+        /// 百世順序（留空時沿用排列順序）
+        /// </summary>
+        [Display(Name = "百世順序"), DataMember]
+        public int? OrdinalPS { get; set; }
+
+        /// <summary>
+        /// 課輔順序（留空時沿用排列順序）
+        /// </summary>
+        [Display(Name = "課輔順序"), DataMember]
+        public int? OrdinalAfterSchool { get; set; }
+
+        /// <summary>
         /// 備註
         /// </summary>
         [Display(Name = "備註"), DataMember]

@@ -26,7 +26,7 @@ public class ReportExportServicePsSummaryTests {
     };
 
     private static StudentPopulation Pop(string school, int detail, int average, int psj) => new() {
-        School = new School { Name = school },
+        School = new School { Name = school, OrdinalPS = school switch { "中正" => 1, "東安" => 2, "莊敬" => 3, _ => null } },
         Items = new List<StudentPopulationItem> { Item(Detail, detail), Item(Average, average), Item(PsjTotal, psj) }
     };
 
@@ -56,6 +56,18 @@ public class ReportExportServicePsSummaryTests {
             new object[] { new List<StudentPopulation> { Pop("岡山", 0, 0, 2) }, new List<int> { 25 } });
 
         Assert.That(result.Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ListedByOrdinalPsNotByName() {
+        var added = Pop("新分校", 0, 0, 0);
+        added.School.OrdinalPS = 1;
+        var unlisted = Pop("中正", 0, 0, 0);
+        unlisted.School.OrdinalPS = null;
+
+        var result = Select(Pop("東安", 5, 4, 0), added, unlisted);
+
+        Assert.That(result.Select(p => p.School.Name), Is.EqualTo(new[] { "新分校", "東安" }));
     }
 
     [Test]

@@ -865,6 +865,18 @@ namespace PHStatistics.Migrations
                     b.Property<int>("Ordinal")
                         .HasColumnType("int");
 
+                    b.Property<int?>("OrdinalAfterSchool")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OrdinalGEPT")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OrdinalPS")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OrdinalPSJ")
+                        .HasColumnType("int");
+
                     b.Property<bool>("Published")
                         .HasColumnType("bit");
 

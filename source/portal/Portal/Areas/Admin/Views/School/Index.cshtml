@@ -4,6 +4,7 @@
 
 <div class="card">
     <div class="card-body">
+        <p class="text-muted">匯出時先依所屬區域分組，區內依各表順序排列。各表順序留空時沿用百瀚順序；要調整英檢、百倍速或課輔順序時，請整個區域一起填。百世順序只填要列在百世匯出的分校：有填的一定列出並排在前面，沒填的只在有百世學生時列出。</p>
         @(Html.DevExtreme().DataGrid<School>()
             .ID("gridSchools")
             .DataSource(ds => ds.Mvc()
@@ -48,7 +49,11 @@
                         items.AddSimple().DataField("Number").Label(l => l.Text("分校編號"));
                         items.AddSimple().DataField("Code").Label(l => l.Text("分校代碼"));
                         items.AddSimple().DataField("RegionId").Label(l => l.Text("所屬區域"));
-                        items.AddSimple().DataField("Ordinal").Label(l => l.Text("排列順序"));
+                        items.AddSimple().DataField("Ordinal").Label(l => l.Text("百瀚順序"));
+                        items.AddSimple().DataField("OrdinalGEPT").Label(l => l.Text("英檢順序"));
+                        items.AddSimple().DataField("OrdinalPSJ").Label(l => l.Text("百倍速順序"));
+                        items.AddSimple().DataField("OrdinalPS").Label(l => l.Text("百世順序"));
+                        items.AddSimple().DataField("OrdinalAfterSchool").Label(l => l.Text("課輔順序"));
                         items.AddSimple().DataField("Published").Label(l => l.Text("已發佈"));
                         items.AddSimple().DataField("StartDate").Label(l => l.Text("發佈開始日"));
                         items.AddSimple().DataField("EndDate").Label(l => l.Text("發佈結束日"));
@@ -77,7 +82,11 @@
                         .ValueExpr("Id")
                         .DisplayExpr("Name")
                     );
-                columns.AddFor(m => m.Ordinal).Caption("排列順序").Width(100);
+                columns.AddFor(m => m.Ordinal).Caption("百瀚順序").Width(100);
+                columns.AddFor(m => m.OrdinalGEPT).Caption("英檢順序").Width(100);
+                columns.AddFor(m => m.OrdinalPSJ).Caption("百倍速順序").Width(100);
+                columns.AddFor(m => m.OrdinalPS).Caption("百世順序").Width(100);
+                columns.AddFor(m => m.OrdinalAfterSchool).Caption("課輔順序").Width(100);
                 columns.AddFor(m => m.Published).Caption("已發佈").Width(80);
                 columns.AddFor(m => m.StartDate).Caption("發佈開始日").Width(110).DataType(GridColumnDataType.Date);
                 columns.AddFor(m => m.EndDate).Caption("發佈結束日").Width(110).DataType(GridColumnDataType.Date);
